@@ -165,9 +165,11 @@ function prep(canvas, deg, max) {
 // Estrae Rif. e nome dal testo letto (l'utente deve comunque controllare)
 function parse(text) {
   const out = { rif: '', nome: '' };
-  let m = text.match(/W[S5]W\s?(\d{6,9})/i);
-  if (m) out.rif = 'WSW' + m[1];
-  else if ((m = text.match(/R[il1]f\.?\s*[:;]?\s*([A-Z]{2,4}\s?\d{5,})/i))) out.rif = m[1].replace(/\s/g, '').toUpperCase();
+  let m;
+  if ((m = text.match(/W[S5]W\s?(\d{6,9})/i))) out.rif = 'WSW' + m[1];
+  else if ((m = text.match(/R[il1]f\s*[.:;]*\s*([A-Z]{0,4}\s?\d{6,12})/i))) out.rif = m[1].replace(/\s/g, '').toUpperCase();
+  else if ((m = text.match(/(\d{9,10})\s*\d{0,2}\s*\d{2}\/\d{2}\/\d{2,4}/))) out.rif = m[1];
+  else if ((m = text.match(/(?<!\d)(\d{9,10})(?!\d)/))) out.rif = m[1];
   const stop = /BRT|ROMA|VIA|KG|RIF|SERVIZ|EIFFEL|\d/i;
   for (const line of text.split('\n')) {
     const t = (line.match(/[A-Za-zÀ-ÿ']{4,}/g) || []);
