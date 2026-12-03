@@ -32,7 +32,10 @@
 </style>
 </head>
 <body>
-<header>📦 Gestione resi Amazon</header>
+<header style="display:flex;justify-content:space-between;align-items:center">
+  <span>📦 Gestione resi Amazon</span>
+  <button id="openH" style="width:auto;margin:0;padding:8px 12px;font-size:14px;background:#ffffff33">📋 Storico</button>
+</header>
 <main>
   <div class="steps">
     <div id="s1" class="on">1 · Etichetta</div>
@@ -86,14 +89,32 @@
     <button class="sec" id="dl">Scarica foto</button>
     <button class="sec" id="reset">Nuovo reso</button>
   </section>
+  <!-- STORICO -->
+  <section id="p4" class="card hidden">
+    <h2>Storico resi</h2>
+    <p id="hcount"></p>
+    <div id="hlist"></div>
+    <button id="xls">Scarica Excel</button>
+    <label for="sheetUrl">Foglio Google condiviso (facoltativo)</label>
+    <input id="sheetUrl" type="text" placeholder="Incolla qui l'indirizzo dello script">
+    <button class="sec" id="saveUrl">Salva indirizzo</button>
+    <button class="sec" id="closeH">← Torna ai resi</button>
+  </section>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
+let saved = false, lastStep = 1;
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
 const state = { label: null, product: null };
 
 function step(n) {
+  lastStep = n;
+  $('p4').classList.add('hidden');
   [1, 2, 3].forEach(i => {
     $('p' + i).classList.toggle('hidden', i !== n);
     $('s' + i).className = i === n ? 'on' : i < n ? 'done' : '';
@@ -162,6 +183,7 @@ async function runOcr(canvas) {
 }
 
 $('f1').onchange = async e => {
+  saved = false;
   const f = e.target.files[0]; if (!f) return;
   state.label = await loadPhoto(f, 'etichetta.jpg');
   $('prev1').src = state.label.url; $('prev1').classList.remove('hidden');
@@ -195,21 +217,57 @@ $('send').onclick = async () => {
   const files = [state.label.file, state.product.file];
   const text = $('msg').value;
   if (navigator.canShare && navigator.canShare({ files })) {
-    try { await navigator.share({ files, text }); return; }
+    try { await navigator.share({ files, text }); saveReso(); return; }
     catch (e) { if (e.name === 'AbortError') return; }
   }
   // Fallback: la condivisione di file non è disponibile in questo browser
   $('fallback').classList.remove('hidden');
+  saveReso();
   try { await navigator.clipboard.writeText(text); } catch (e) {}
 };
 
 $('copy').onclick = async () => { try { await navigator.clipboard.writeText($('msg').value); $('copy').textContent = 'Copiato ✓'; } catch (e) { $('msg').select(); } };
+
+function saveReso() {
+  if (saved) return;
+  saved = true;
+  const rec = { data: new Date().toLocaleString('it-IT'), rif: $('rif').value.trim(), nome: $('nome').value.trim(), prodotto: $('prod').value.trim() };
+  const h = store.get('resi_history', []); h.unshift(rec); store.set('resi_history', h);
+  const url = store.get('resi_sheet_url', '');
+  if (url) fetch(url, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(rec) }).catch(() => {});
+}
+
+function showHistory() {
+  const h = store.get('resi_history', []);
+  $('hcount').textContent = h.length + ' resi salvati su questo telefono';
+  $('hlist').innerHTML = h.slice(0, 30).map(r =>
+    '<div style="padding:8px 0;border-top:1px solid #eee;font-size:14px"><b>' + esc(r.rif) + '</b> · ' + esc(r.nome) +
+    '<br><span style="color:#5f6368">' + esc(r.data) + (r.prodotto ? ' · ' + esc(r.prodotto) : '') + '</span></div>').join('');
+  $('sheetUrl').value = store.get('resi_sheet_url', '');
+  ['p1', 'p2', 'p3'].forEach(i => $(i).classList.add('hidden'));
+  $('p4').classList.remove('hidden');
+  window.scrollTo(0, 0);
+}
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+$('openH').onclick = showHistory;
+$('closeH').onclick = () => step(lastStep);
+$('saveUrl').onclick = () => { store.set('resi_sheet_url', $('sheetUrl').value.trim()); $('saveUrl').textContent = 'Salvato ✓'; };
+$('xls').onclick = () => {
+  const h = store.get('resi_history', []);
+  const q = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const csv = '\uFEFF' + [['Data', 'Riferimento', 'Nome', 'Prodotto'], ...h.map(r => [r.data, r.rif, r.nome, r.prodotto])].map(r => r.map(q).join(';')).join('\r\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = 'resi.csv'; a.click();
+};
 
 $('dl').onclick = () => [state.label, state.product].forEach(p => {
   const a = document.createElement('a'); a.href = p.url; a.download = p.file.name; a.click();
 });
 
 $('reset').onclick = () => {
+  saved = false;
   state.label = state.product = null;
   ['f1', 'f2'].forEach(i => $(i).value = '');
   ['rif', 'nome', 'prod'].forEach(i => $(i).value = '');
