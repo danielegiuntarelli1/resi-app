@@ -52,6 +52,7 @@
     <img id="prev1" class="prev hidden" alt="">
     <div id="ocr" class="status"></div>
     <div id="fields" class="hidden">
+      <button type="button" class="sec" id="selBtn" style="margin:0 0 4px">✋ Nome non letto? Selezionalo sulla foto</button>
       <label for="rif">Numero di riferimento</label>
       <input id="rif" type="text" autocapitalize="characters" placeholder="es. WSW4780301">
       <label for="nome">Nome e cognome</label>
@@ -106,6 +107,18 @@
     <button class="sec" id="closeH">← Torna ai resi</button>
   </section>
 </main>
+
+<!-- SELEZIONE NOME -->
+<div id="sel" class="hidden" style="position:fixed;inset:0;z-index:10;background:#000;overflow:auto">
+  <div style="position:sticky;top:0;background:#1a73e8;color:#fff;padding:10px 14px;font-size:15px">
+    <b id="selTxt">Tocca l'angolo in alto a sinistra del nome</b>
+  </div>
+  <canvas id="selc" style="width:100%;height:auto;display:block"></canvas>
+  <div style="position:sticky;bottom:0;background:#000;padding:10px;display:flex;gap:8px">
+    <button type="button" class="sec" id="selCancel" style="margin:0">Annulla</button>
+    <button type="button" id="selOk" style="margin:0" disabled>Leggi il nome</button>
+  </div>
+</div>
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script>
@@ -183,7 +196,7 @@ function tiles(c, sc) {
 }
 
 // Estrae Rif. e nome dal testo letto (l'utente deve comunque controllare)
-function parse(text) {
+function parse(text, relaxed) {
   const out = { rif: '', nome: '' };
   let m;
   if ((m = text.match(/W[S5]W\s?(\d{6,9})/i))) out.rif = 'WSW' + m[1];
@@ -195,7 +208,7 @@ function parse(text) {
     const t = (line.match(/[A-Za-zÀ-ÿ']{4,}/g) || []);
     const letters = line.replace(/[^A-Za-zÀ-ÿ]/g, '');
     const upper = letters.replace(/[^A-ZÀ-Þ]/g, '').length / (letters.length || 1);
-    if (t.length >= 2 && t.length <= 4 && upper > 0.8 && !stop.test(line) && t.join('').length / line.replace(/\s/g, '').length > 0.8) {
+    if (t.length >= 2 && t.length <= 4 && upper > 0.8 && !stop.test(line) && t.join('').length / line.replace(/\s/g, '').length > (relaxed ? 0.6 : 0.8)) {
       out.nome = t.map(x => x[0] + x.slice(1).toLowerCase()).join(' ');
       break;
     }
@@ -250,6 +263,52 @@ document.querySelectorAll('.riv').forEach(b => b.onclick = () => {
   document.querySelectorAll('.riv').forEach(x => { const on = x === b; x.style.background = on ? (riv === 'Rivendibile' ? '#188038' : '#b3261e') : ''; x.style.color = on ? '#fff' : ''; });
   updNext2();
 });
+
+// Selezione manuale della zona del nome: due tocchi (angolo alto-sinistra, angolo basso-destra)
+let pts = [];
+function drawSel() {
+  const c = $('selc'), x = c.getContext('2d'); x.drawImage(state.label.big, 0, 0);
+  const u = c.width / 300; x.strokeStyle = '#ff2d2d'; x.fillStyle = '#ff2d2d'; x.lineWidth = u;
+  pts.forEach(p => { x.beginPath(); x.arc(p[0], p[1], u * 4, 0, 7); x.fill(); });
+  if (pts.length === 2) x.strokeRect(Math.min(pts[0][0], pts[1][0]), Math.min(pts[0][1], pts[1][1]), Math.abs(pts[1][0] - pts[0][0]), Math.abs(pts[1][1] - pts[0][1]));
+}
+$('selBtn').onclick = () => {
+  if (!state.label) return;
+  const c = $('selc'); c.width = state.label.big.width; c.height = state.label.big.height;
+  pts = []; drawSel(); $('selOk').disabled = true; $('selTxt').textContent = 'Tocca l\'angolo in alto a sinistra del nome';
+  $('sel').classList.remove('hidden'); $('sel').scrollTop = 0;
+};
+$('selc').onclick = e => {
+  if (pts.length === 2) pts = [];
+  const r = $('selc').getBoundingClientRect();
+  pts.push([(e.clientX - r.left) * $('selc').width / r.width, (e.clientY - r.top) * $('selc').height / r.height]);
+  $('selTxt').textContent = pts.length === 1 ? 'Ora tocca l\'angolo in basso a destra' : 'Premi "Leggi il nome" (o tocca ancora per rifare)';
+  $('selOk').disabled = pts.length < 2; drawSel();
+};
+$('selCancel').onclick = () => $('sel').classList.add('hidden');
+$('selOk').onclick = async () => {
+  const x0 = Math.min(pts[0][0], pts[1][0]), y0 = Math.min(pts[0][1], pts[1][1]);
+  const w = Math.max(20, Math.abs(pts[1][0] - pts[0][0])), h = Math.max(20, Math.abs(pts[1][1] - pts[0][1]));
+  const k = Math.max(1, Math.min(3, 2400 / Math.max(w, h)));
+  const crop = document.createElement('canvas'); crop.width = Math.round(w * k); crop.height = Math.round(h * k);
+  const cx = crop.getContext('2d'); cx.imageSmoothingQuality = 'high'; cx.drawImage(state.label.big, x0, y0, w, h, 0, 0, crop.width, crop.height);
+  $('selOk').disabled = true; $('selTxt').textContent = 'Leggo il nome…';
+  let nome = '';
+  try {
+    const worker = await Tesseract.createWorker('eng');
+    outer: for (const deg of [90, 270, 0]) {
+      const g = prep(crop, deg);
+      for (const psm of ['6', '11']) {
+        await worker.setParameters({ tessedit_pageseg_mode: psm });
+        nome = parse((await worker.recognize(g)).data.text, true).nome;
+        if (nome) break outer;
+      }
+    }
+    await worker.terminate();
+  } catch (e) {}
+  if (nome) { $('nome').value = nome; $('sel').classList.add('hidden'); $('ocr').textContent = 'Nome letto dalla zona scelta: controllalo.'; }
+  else { $('selTxt').textContent = 'Non letto. Tocca per rifare la selezione più stretta, o scrivilo a mano.'; $('selOk').disabled = pts.length < 2; }
+};
 
 $('next1').onclick = () => {
   if (!$('rif').value.trim() || !$('nome').value.trim()) { alert('Inserisci numero di riferimento e nome.'); return; }
