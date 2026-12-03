@@ -55,7 +55,7 @@
       <button type="button" class="sec" id="selBtn" style="margin:0 0 4px">✋ Nome non letto? Selezionalo sulla foto</button>
       <label for="rif">Numero di riferimento</label>
       <input id="rif" type="text" autocapitalize="characters" placeholder="es. WSW4780301">
-      <label for="nome">Nome e cognome</label>
+      <label for="nome">Nome e cognome (facoltativo: lo completa chi è al PC)</label>
       <input id="nome" type="text" placeholder="es. Maria Giovanna Franza">
       <button id="next1">Avanti → foto del prodotto</button>
     </div>
@@ -239,8 +239,8 @@ async function runOcr(photo) {
     }
     await worker.terminate();
   } catch (e) { status('Lettura automatica non disponibile: scrivi i dati a mano.'); return {}; }
-  status(rif && nome ? 'Controlla riferimento e nome: se il nome è tagliato sull\'etichetta, completalo.'
-    : rif ? 'Riferimento letto. Nome non letto: scrivilo a mano (puoi dettarlo col microfono).'
+  status(rif && nome ? 'Controlla il riferimento. Se il nome è tagliato sull\'etichetta, puoi lasciarlo com\'è.'
+    : rif ? 'Riferimento letto. Il nome è facoltativo: puoi andare avanti.'
     : nome ? 'Nome letto. Riferimento non letto: scrivilo a mano.'
     : 'Non sono riuscito a leggere: scrivi i dati a mano. Prova a fotografare l\'etichetta più da vicino e dritta.');
   return { rif, nome };
@@ -311,7 +311,7 @@ $('selOk').onclick = async () => {
 };
 
 $('next1').onclick = () => {
-  if (!$('rif').value.trim() || !$('nome').value.trim()) { alert('Inserisci numero di riferimento e nome.'); return; }
+  if (!$('rif').value.trim()) { $('ocr').textContent = 'Serve il numero di riferimento: scrivilo (il nome è facoltativo).'; $('rif').focus(); return; }
   step(2);
 };
 
@@ -326,7 +326,7 @@ $('back2').onclick = () => step(1);
 $('next2').onclick = () => {
   $('t1').src = state.label.url; $('t2').src = state.product.url;
   const prod = $('prod').value.trim();
-  $('msg').value = `RESO\nRiferimento: ${$('rif').value.trim()}\nCliente: ${$('nome').value.trim()}\nEsito: ${riv}` + (prod ? `\nNota: ${prod}` : '') + '\n(foto 1: etichetta, foto 2: prodotto)';
+  $('msg').value = `RESO\nRiferimento: ${$('rif').value.trim()}${$('nome').value.trim() ? '\nCliente: ' + $('nome').value.trim() : ''}\nEsito: ${riv}` + (prod ? `\nNota: ${prod}` : '') + '\n(foto 1: etichetta, foto 2: prodotto)';
   step(3);
 };
 
