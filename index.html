@@ -67,8 +67,13 @@
     <label class="btn" for="f2">📷 Scatta foto prodotto</label>
     <input id="f2" type="file" accept="image/*" capture="environment">
     <img id="prev2" class="prev hidden" alt="">
-    <label for="prod">Prodotto (facoltativo, es. modello o motivo del reso)</label>
-    <input id="prod" type="text">
+    <label>Il prodotto è rivendibile?</label>
+    <div style="display:flex;gap:8px">
+      <button type="button" class="sec riv" data-v="Rivendibile" style="margin:0">✅ Rivendibile</button>
+      <button type="button" class="sec riv" data-v="Non rivendibile" style="margin:0">❌ Non rivendibile</button>
+    </div>
+    <label for="prod">Prodotto / nota (facoltativo)</label>
+    <input id="prod" type="text" placeholder="es. asciugatrice, scatola aperta">
     <button id="next2" disabled>Avanti → invia</button>
     <button class="sec" id="back2">← Rifai etichetta</button>
   </section>
@@ -105,7 +110,7 @@
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script>
 const $ = id => document.getElementById(id);
-let saved = false, lastStep = 1;
+let saved = false, lastStep = 1, riv = '';
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -193,6 +198,13 @@ $('f1').onchange = async e => {
   if (r.nome) $('nome').value = r.nome;
 };
 
+function updNext2() { $('next2').disabled = !(state.product && riv); }
+document.querySelectorAll('.riv').forEach(b => b.onclick = () => {
+  riv = b.dataset.v;
+  document.querySelectorAll('.riv').forEach(x => { const on = x === b; x.style.background = on ? (riv === 'Rivendibile' ? '#188038' : '#b3261e') : ''; x.style.color = on ? '#fff' : ''; });
+  updNext2();
+});
+
 $('next1').onclick = () => {
   if (!$('rif').value.trim() || !$('nome').value.trim()) { alert('Inserisci numero di riferimento e nome.'); return; }
   step(2);
@@ -202,14 +214,14 @@ $('f2').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
   state.product = await loadPhoto(f, 'prodotto.jpg');
   $('prev2').src = state.product.url; $('prev2').classList.remove('hidden');
-  $('next2').disabled = false;
+  updNext2();
 };
 $('back2').onclick = () => step(1);
 
 $('next2').onclick = () => {
   $('t1').src = state.label.url; $('t2').src = state.product.url;
   const prod = $('prod').value.trim();
-  $('msg').value = `RESO\nRiferimento: ${$('rif').value.trim()}\nCliente: ${$('nome').value.trim()}` + (prod ? `\nProdotto: ${prod}` : '') + '\n(foto 1: etichetta, foto 2: prodotto)';
+  $('msg').value = `RESO\nRiferimento: ${$('rif').value.trim()}\nCliente: ${$('nome').value.trim()}\nEsito: ${riv}` + (prod ? `\nNota: ${prod}` : '') + '\n(foto 1: etichetta, foto 2: prodotto)';
   step(3);
 };
 
@@ -231,7 +243,7 @@ $('copy').onclick = async () => { try { await navigator.clipboard.writeText($('m
 function saveReso() {
   if (saved) return;
   saved = true;
-  const rec = { data: new Date().toLocaleString('it-IT'), rif: $('rif').value.trim(), nome: $('nome').value.trim(), prodotto: $('prod').value.trim() };
+  const rec = { data: new Date().toLocaleString('it-IT'), rif: $('rif').value.trim(), nome: $('nome').value.trim(), prodotto: $('prod').value.trim(), rivendibile: riv };
   const h = store.get('resi_history', []); h.unshift(rec); store.set('resi_history', h);
   const url = store.get('resi_sheet_url', '');
   if (url) fetch(url, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(rec) }).catch(() => {});
@@ -242,7 +254,7 @@ function showHistory() {
   $('hcount').textContent = h.length + ' resi salvati su questo telefono';
   $('hlist').innerHTML = h.slice(0, 30).map(r =>
     '<div style="padding:8px 0;border-top:1px solid #eee;font-size:14px"><b>' + esc(r.rif) + '</b> · ' + esc(r.nome) +
-    '<br><span style="color:#5f6368">' + esc(r.data) + (r.prodotto ? ' · ' + esc(r.prodotto) : '') + '</span></div>').join('');
+    '<br><span style="color:#5f6368">' + esc(r.data) + (r.rivendibile ? ' · ' + esc(r.rivendibile) : '') + (r.prodotto ? ' · ' + esc(r.prodotto) : '') + '</span></div>').join('');
   $('sheetUrl').value = store.get('resi_sheet_url', '');
   ['p1', 'p2', 'p3'].forEach(i => $(i).classList.add('hidden'));
   $('p4').classList.remove('hidden');
@@ -256,7 +268,7 @@ $('saveUrl').onclick = () => { store.set('resi_sheet_url', $('sheetUrl').value.t
 $('xls').onclick = () => {
   const h = store.get('resi_history', []);
   const q = v => '"' + String(v).replace(/"/g, '""') + '"';
-  const csv = '\uFEFF' + [['Data', 'Riferimento', 'Nome', 'Prodotto'], ...h.map(r => [r.data, r.rif, r.nome, r.prodotto])].map(r => r.map(q).join(';')).join('\r\n');
+  const csv = '\uFEFF' + [['Data', 'Riferimento', 'Nome', 'Prodotto', 'Rivendibile'], ...h.map(r => [r.data, r.rif, r.nome, r.prodotto, r.rivendibile || ''])].map(r => r.map(q).join(';')).join('\r\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
   a.download = 'resi.csv'; a.click();
@@ -267,7 +279,8 @@ $('dl').onclick = () => [state.label, state.product].forEach(p => {
 });
 
 $('reset').onclick = () => {
-  saved = false;
+  saved = false; riv = '';
+  document.querySelectorAll('.riv').forEach(x => { x.style.background = ''; x.style.color = ''; });
   state.label = state.product = null;
   ['f1', 'f2'].forEach(i => $(i).value = '');
   ['rif', 'nome', 'prod'].forEach(i => $(i).value = '');
