@@ -127,63 +127,77 @@ function step(n) {
   window.scrollTo(0, 0);
 }
 
-// Carica una foto, la ridimensiona (max 1600px) e la restituisce come File JPEG + canvas
+// Carica una foto: versione piccola per l'invio (1600px) e grande per la lettura (3000px)
+function scaled(img, max) {
+  const k = Math.min(1, max / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
 function loadPhoto(file, name) {
   return new Promise((res, rej) => {
     const img = new Image();
     img.onload = () => {
-      const k = Math.min(1, 1600 / Math.max(img.width, img.height));
-      const c = document.createElement('canvas');
-      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      c.toBlob(b => res({ file: new File([b], name, { type: 'image/jpeg' }), canvas: c, url: URL.createObjectURL(b) }), 'image/jpeg', 0.85);
+      const c = scaled(img, 1600);
+      const big = scaled(img, 3000);
+      c.toBlob(b => res({ file: new File([b], name, { type: 'image/jpeg' }), canvas: c, big, url: URL.createObjectURL(b) }), 'image/jpeg', 0.85);
     };
     img.onerror = rej;
     img.src = URL.createObjectURL(file);
   });
 }
 
-function rotated(canvas, deg) {
-  if (deg === 0) return canvas;
+// Ruota e aumenta il contrasto (scala di grigi) per aiutare la lettura
+function prep(canvas, deg, max) {
+  const k = Math.min(1, max / Math.max(canvas.width, canvas.height));
+  const w = Math.round(canvas.width * k), h = Math.round(canvas.height * k);
   const c = document.createElement('canvas');
-  c.width = canvas.height; c.height = canvas.width;
+  const rot = deg === 90 || deg === 270;
+  c.width = rot ? h : w; c.height = rot ? w : h;
   const x = c.getContext('2d');
+  x.filter = 'grayscale(1) contrast(1.6)';
   x.translate(c.width / 2, c.height / 2); x.rotate(deg * Math.PI / 180);
-  x.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+  x.drawImage(canvas, -w / 2, -h / 2, w, h);
   return c;
 }
 
-// Estrae Rif. e nome dal testo OCR (l'utente può comunque correggere)
+// Estrae Rif. e nome dal testo letto (l'utente deve comunque controllare)
 function parse(text) {
   const out = { rif: '', nome: '' };
-  const m = text.match(/R[il1]f\.?\s*[:;]?\s*([A-Z]{2,4}\s?\d{5,})/i);
-  if (m) out.rif = m[1].replace(/\s/g, '').toUpperCase();
-  const stop = /BRT|ROMA|VIA|KG|RIF|MC|SERVIZ|DAL|EIFFEL|\d/i;
+  let m = text.match(/W[S5]W\s?(\d{6,9})/i);
+  if (m) out.rif = 'WSW' + m[1];
+  else if ((m = text.match(/R[il1]f\.?\s*[:;]?\s*([A-Z]{2,4}\s?\d{5,})/i))) out.rif = m[1].replace(/\s/g, '').toUpperCase();
+  const stop = /BRT|ROMA|VIA|KG|RIF|SERVIZ|EIFFEL|\d/i;
   for (const line of text.split('\n')) {
-    const l = line.replace(/[^A-Za-zÀ-ÿ' ]/g, ' ').replace(/\s+/g, ' ').trim();
-    const w = l.split(' ');
-    if (w.length >= 2 && w.length <= 4 && w.every(x => x.length > 2) && l === l.toUpperCase() && !stop.test(l)) {
-      out.nome = w.map(x => x[0] + x.slice(1).toLowerCase()).join(' ');
+    const t = (line.match(/[A-Za-zÀ-ÿ']{4,}/g) || []);
+    if (t.length >= 2 && t.length <= 3 && !stop.test(line) && t.join('').length / line.replace(/\s/g, '').length > 0.85) {
+      out.nome = t.map(x => x[0].toUpperCase() + x.slice(1).toLowerCase()).join(' ');
       break;
     }
   }
   return out;
 }
 
-async function runOcr(canvas) {
-  $('ocr').textContent = 'Leggo l\'etichetta…';
-  let text = '';
+async function runOcr(photo) {
+  let text = '', rif = '';
   try {
+    $('ocr').textContent = 'Leggo l\'etichetta… (può volerci mezzo minuto)';
     const worker = await Tesseract.createWorker('eng');
-    for (const deg of [0, 90, 270]) {
-      $('ocr').textContent = 'Leggo l\'etichetta… (' + (deg ? 'rotazione ' + deg + '°' : 'base') + ')';
-      const { data } = await worker.recognize(rotated(canvas, deg));
-      text += '\n' + data.text;
+    // 1) riferimento: foto dritta, alta risoluzione
+    const a = await worker.recognize(prep(photo.big, 0, 3000));
+    text += '\n' + a.data.text; rif = parse(a.data.text).rif;
+    // 2) nome: testo in verticale, due rotazioni
+    for (const deg of [270, 90]) {
+      const r = await worker.recognize(prep(photo.big, deg, 2000));
+      text += '\n' + r.data.text;
     }
     await worker.terminate();
-  } catch (e) { $('ocr').textContent = 'Lettura automatica non disponibile: compila a mano.'; return {}; }
-  const r = parse(text);
-  $('ocr').textContent = (r.rif || r.nome) ? 'Controlla i dati letti e correggi se serve.' : 'Non sono riuscito a leggere: compila a mano.';
+  } catch (e) { $('ocr').textContent = 'Lettura automatica non disponibile: scrivi i dati a mano.'; return {}; }
+  const r = parse(text); if (rif) r.rif = rif;
+  $('ocr').textContent = r.rif && r.nome ? 'Controlla i dati letti e correggi se serve.'
+    : r.rif ? 'Riferimento letto. Il nome non si legge bene: scrivilo a mano (puoi dettarlo col microfono della tastiera).'
+    : 'Non sono riuscito a leggere: scrivi i dati a mano. Prova a fotografare l\'etichetta più da vicino e ben dritta.';
   return r;
 }
 
@@ -193,7 +207,7 @@ $('f1').onchange = async e => {
   state.label = await loadPhoto(f, 'etichetta.jpg');
   $('prev1').src = state.label.url; $('prev1').classList.remove('hidden');
   $('fields').classList.remove('hidden');
-  const r = await runOcr(state.label.canvas);
+  const r = await runOcr(state.label);
   if (r.rif) $('rif').value = r.rif;
   if (r.nome) $('nome').value = r.nome;
 };
